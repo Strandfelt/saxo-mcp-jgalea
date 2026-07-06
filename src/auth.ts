@@ -164,6 +164,9 @@ async function refreshAccessToken(env: SaxoEnv): Promise<string | null> {
 
   const res = await fetch(ENDPOINTS[env].token, {
     method: 'POST',
+    // Bounded well under LOCK_STALE_MS so a hung token endpoint can't make
+    // waiters declare our refresh lock stale mid-refresh.
+    signal: AbortSignal.timeout(20_000),
     headers: {
       'Content-Type': 'application/x-www-form-urlencoded',
       Authorization: basicAuth(appKey, appSecret),
@@ -296,6 +299,7 @@ export async function runAuthFlow(): Promise<void> {
 
   const res = await fetch(ENDPOINTS[env].token, {
     method: 'POST',
+    signal: AbortSignal.timeout(20_000),
     headers: {
       'Content-Type': 'application/x-www-form-urlencoded',
       Authorization: basicAuth(appKey, appSecret),

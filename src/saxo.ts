@@ -8,6 +8,7 @@ export async function saxoGet(path: string, params?: Record<string, string>): Pr
   const qs = params ? `?${new URLSearchParams(params).toString()}` : ''
   const res = await fetch(`${ENDPOINTS[env].api}${path}${qs}`, {
     headers: { Authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(30_000),
   })
   if (!res.ok) {
     const body = await res.text()

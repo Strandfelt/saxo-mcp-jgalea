@@ -9,7 +9,8 @@ Credentials and tokens live in the macOS Keychain under the same service names t
 1. Register an app at https://www.developer.saxo/openapi/portal
    - Grant type: Code
    - Redirect URI: `http://localhost:3247/callback`
-   - Service groups: Portfolio, Reference Data, Trading (info prices)
+   - Service groups: Portfolio, Reference Data, Trading (needed for info prices only)
+   - Access level: read-only — leave trading/write access disabled on the app
 2. Store the app credentials (each command prompts for the value, hidden):
    ```
    security add-generic-password -U -s claude-saxo-app-key -a rebelcode -w
@@ -29,7 +30,7 @@ Access tokens (~20 min) refresh automatically from the stored refresh token. Whe
 
 ## Security posture
 
-Read-only by design: every tool is a GET against hardcoded Saxo hosts; there is no order-placement surface. The OAuth flow uses PKCE, a 127.0.0.1-bound callback with state validation and timeout, and refreshes are serialized in-process and across processes (mkdir lock) because Saxo rotates refresh tokens. Accepted risk: Keychain items written via the `security` CLI are silently readable by any same-user process (standard CLI-managed-Keychain behavior); register the Saxo app with only read service groups so a stolen token means data disclosure, not trading.
+Read-only by design: every tool is a GET against hardcoded Saxo hosts; there is no order-placement surface. The OAuth flow uses PKCE, a 127.0.0.1-bound callback with state validation and timeout, and refreshes are serialized in-process and across processes (mkdir lock) because Saxo rotates refresh tokens. Accepted risk: Keychain items written via the `security` CLI are silently readable by any same-user process (standard CLI-managed-Keychain behavior); register the Saxo app with read-only access (no write/trade permission — this is separate from service-group selection) so a stolen token means data disclosure, not trading.
 
 ## Env overrides
 
