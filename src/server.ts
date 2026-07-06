@@ -1,0 +1,159 @@
+// MCP server: read-only Saxo Bank OpenAPI tools.
+
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import { z } from 'zod'
+import { currentEnv } from './auth.js'
+import { saxoGet } from './saxo.js'
+
+const asResult = (data: unknown) => ({
+  content: [{ type: 'text' as const, text: JSON.stringify(data, null, 1) }],
+})
+
+export function buildServer(): McpServer {
+  const server = new McpServer({ name: 'saxo', version: '0.1.0' })
+
+  server.registerTool(
+    'saxo_env',
+    {
+      description:
+        'Show which Saxo environment is active (live or sim) and whether a token is available.',
+      inputSchema: {},
+    },
+    async () => {
+      const env = currentEnv()
+      try {
+        await saxoGet('/port/v1/users/me')
+        return asResult({ env, authenticated: true })
+      } catch (e) {
+        return asResult({ env, authenticated: false, error: (e as Error).message })
+      }
+    },
+  )
+
+  server.registerTool(
+    'accounts',
+    {
+      description: 'List all Saxo accounts for the authenticated user (AccountKey, AccountId, currency, type).',
+      inputSchema: {},
+    },
+    async () => asResult(await saxoGet('/port/v1/accounts/me')),
+  )
+
+  server.registerTool(
+    'client_info',
+    {
+      description: 'Get the authenticated Saxo client (ClientKey, name, default account, currency).',
+      inputSchema: {},
+    },
+    async () => asResult(await saxoGet('/port/v1/clients/me')),
+  )
+
+  server.registerTool(
+    'balances',
+    {
+      description:
+        'Account balances: cash, total value, margin available, unrealized P&L. ' +
+        'With no arguments returns balances for the whole client (all accounts).',
+      inputSchema: {
+        accountKey: z.string().optional().describe('AccountKey to scope to one account'),
+        clientKey: z.string().optional().describe('ClientKey filter (optional, independent of accountKey)'),
+      },
+    },
+    async ({ accountKey, clientKey }) => {
+      if (accountKey || clientKey) {
+        const params: Record<string, string> = {}
+        if (accountKey) params.AccountKey = accountKey
+        if (clientKey) params.ClientKey = clientKey
+        return asResult(await saxoGet('/port/v1/balances', params))
+      }
+      return asResult(await saxoGet('/port/v1/balances/me'))
+    },
+  )
+
+  server.registerTool(
+    'positions',
+    {
+      description:
+        'Net positions (symbol, quantity, market value, P&L). With no arguments returns all positions for the user.',
+      inputSchema: {
+        accountKey: z.string().optional().describe('AccountKey to scope to one account'),
+        clientKey: z.string().optional().describe('ClientKey filter (optional, independent of accountKey)'),
+      },
+    },
+    async ({ accountKey, clientKey }) => {
+      const fieldGroups = 'NetPositionBase,NetPositionView,DisplayAndFormat'
+      if (accountKey || clientKey) {
+        const params: Record<string, string> = { FieldGroups: fieldGroups }
+        if (accountKey) params.AccountKey = accountKey
+        if (clientKey) params.ClientKey = clientKey
+        return asResult(await saxoGet('/port/v1/netpositions', params))
+      }
+      return asResult(await saxoGet('/port/v1/netpositions/me', { FieldGroups: fieldGroups }))
+    },
+  )
+
+  server.registerTool(
+    'orders',
+    {
+      description: 'Open orders for the authenticated user.',
+      inputSchema: {},
+    },
+    async () =>
+      asResult(await saxoGet('/port/v1/orders/me', { FieldGroups: 'DisplayAndFormat' })),
+  )
+
+  server.registerTool(
+    'instrument_search',
+    {
+      description:
+        'Search tradable instruments by keyword. Returns Uic + AssetType identifiers used by other tools.',
+      inputSchema: {
+        keywords: z.string().describe('Search text, e.g. "Apple" or "AAPL"'),
+        assetTypes: z
+          .string()
+          .optional()
+          .describe('Comma-separated filter, e.g. "Stock,Etf,FxSpot". Omit for all.'),
+      },
+    },
+    async ({ keywords, assetTypes }) => {
+      const params: Record<string, string> = { Keywords: keywords }
+      if (assetTypes) params.AssetTypes = assetTypes
+      return asResult(await saxoGet('/ref/v1/instruments', params))
+    },
+  )
+
+  server.registerTool(
+    'instrument_details',
+    {
+      description: 'Full reference details for one instrument (tick size, trading sessions, currency).',
+      inputSchema: {
+        uic: z.number().int().describe('Instrument Uic from instrument_search'),
+        assetType: z.string().describe('AssetType from instrument_search, e.g. "Stock"'),
+      },
+    },
+    async ({ uic, assetType }) =>
+      asResult(await saxoGet(`/ref/v1/instruments/details/${uic}/${encodeURIComponent(assetType)}`)),
+  )
+
+  server.registerTool(
+    'price',
+    {
+      description:
+        'Snapshot info price (quote) for one or more instruments of the same asset type. ' +
+        'Delayed or real-time depending on the account\'s market-data subscriptions.',
+      inputSchema: {
+        uics: z.string().describe('Comma-separated Uic list, e.g. "211" or "211,212"'),
+        assetType: z.string().describe('AssetType, e.g. "Stock", "Etf", "FxSpot"'),
+      },
+    },
+    async ({ uics, assetType }) =>
+      asResult(
+        await saxoGet('/trade/v1/infoprices/list', {
+          Uics: uics,
+          AssetType: assetType,
+        }),
+      ),
+  )
+
+  return server
+}
