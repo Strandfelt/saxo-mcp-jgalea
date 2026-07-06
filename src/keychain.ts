@@ -1,9 +1,9 @@
-// macOS Keychain access via `security`. Shares the same service names and
-// account as the finance-dashboard Saxo provider, so one OAuth serves both.
+// macOS Keychain access via `security`. Other local tools can share these
+// items (same service names + account) so one OAuth serves them all.
 
 import { execFileSync } from 'node:child_process'
 
-const ACCOUNT = process.env.SAXO_KEYCHAIN_ACCOUNT ?? 'rebelcode'
+export const ACCOUNT = process.env.SAXO_KEYCHAIN_ACCOUNT ?? 'saxo-mcp'
 
 export const KC = {
   appKey: 'claude-saxo-app-key',

@@ -10,7 +10,7 @@ import { execFile } from 'node:child_process'
 import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { KC, readKeychain, writeKeychain } from './keychain.js'
+import { ACCOUNT, KC, readKeychain, writeKeychain } from './keychain.js'
 
 export type SaxoEnv = 'live' | 'sim'
 
@@ -64,7 +64,7 @@ function readStoredAccessToken(): string | null {
 // ── refresh serialization ────────────────────────────────────────────────
 //
 // In-process: concurrent tool calls share one in-flight refresh promise.
-// Cross-process (other saxo-mcp instances, finance-dashboard): a mkdir-based
+// Cross-process (other saxo-mcp instances or tools sharing the store): a mkdir-based
 // advisory lock, since Saxo rotates refresh tokens on use and a losing racer
 // would present an already-rotated token.
 
@@ -231,10 +231,10 @@ export async function runAuthFlow(): Promise<void> {
   if (!appKey || !appSecret) {
     console.error(
       'Missing app credentials. Store them first:\n' +
-        `  security add-generic-password -U -s ${KC.appKey} -a rebelcode -w\n` +
-        `  security add-generic-password -U -s ${KC.appSecret} -a rebelcode -w\n` +
-        `  security add-generic-password -U -s ${KC.env} -a rebelcode -w   # "live" or "sim"\n` +
-        'App registration: https://www.developer.saxo/openapi/portal — grant type "Code", ' +
+        `  security add-generic-password -U -s ${KC.appKey} -a ${ACCOUNT} -w\n` +
+        `  security add-generic-password -U -s ${KC.appSecret} -a ${ACCOUNT} -w\n` +
+        `  security add-generic-password -U -s ${KC.env} -a ${ACCOUNT} -w   # "live" or "sim"\n` +
+        'App registration: https://www.developer.saxo/openapi/appmanagement — grant type "Code", ' +
         `redirect URI ${getRedirectUri()}`,
     )
     process.exit(1)
