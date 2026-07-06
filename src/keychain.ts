@@ -27,9 +27,21 @@ export function readKeychain(service: string): string | null {
   }
 }
 
+// Writes go through `security -i` (commands on stdin) so the secret value
+// never appears in the process argument list, where any same-user process
+// could read it via ps during the write.
 export function writeKeychain(service: string, value: string, label?: string): void {
-  const args = ['add-generic-password', '-U', '-s', service, '-a', ACCOUNT]
-  if (label) args.push('-l', label)
-  args.push('-w', value)
-  execFileSync('/usr/bin/security', args, { stdio: 'ignore' })
+  // `security -i` parses stdin line-by-line; a newline inside any field would
+  // inject a second command. No legitimate token/service/label contains one.
+  for (const field of [service, ACCOUNT, value, label ?? '']) {
+    if (/[\r\n]/.test(field)) throw new Error('keychain fields must not contain newlines')
+  }
+  const q = (s: string) => `"${s.replace(/(["\\])/g, '\\$1')}"`
+  const parts = ['add-generic-password', '-U', '-s', q(service), '-a', q(ACCOUNT)]
+  if (label) parts.push('-l', q(label))
+  parts.push('-w', q(value))
+  execFileSync('/usr/bin/security', ['-i'], {
+    input: `${parts.join(' ')}\n`,
+    stdio: ['pipe', 'ignore', 'ignore'],
+  })
 }

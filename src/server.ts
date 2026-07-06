@@ -128,7 +128,10 @@ export function buildServer(): McpServer {
       description: 'Full reference details for one instrument (tick size, trading sessions, currency).',
       inputSchema: {
         uic: z.number().int().describe('Instrument Uic from instrument_search'),
-        assetType: z.string().describe('AssetType from instrument_search, e.g. "Stock"'),
+        assetType: z
+          .string()
+          .regex(/^[A-Za-z]+$/, 'AssetType must be alphabetic')
+          .describe('AssetType from instrument_search, e.g. "Stock"'),
       },
     },
     async ({ uic, assetType }) =>
@@ -142,8 +145,14 @@ export function buildServer(): McpServer {
         'Snapshot info price (quote) for one or more instruments of the same asset type. ' +
         'Delayed or real-time depending on the account\'s market-data subscriptions.',
       inputSchema: {
-        uics: z.string().describe('Comma-separated Uic list, e.g. "211" or "211,212"'),
-        assetType: z.string().describe('AssetType, e.g. "Stock", "Etf", "FxSpot"'),
+        uics: z
+          .string()
+          .regex(/^\d+(,\d+)*$/, 'Uics must be comma-separated integers')
+          .describe('Comma-separated Uic list, e.g. "211" or "211,212"'),
+        assetType: z
+          .string()
+          .regex(/^[A-Za-z]+$/, 'AssetType must be alphabetic')
+          .describe('AssetType, e.g. "Stock", "Etf", "FxSpot"'),
       },
     },
     async ({ uics, assetType }) =>

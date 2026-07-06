@@ -27,6 +27,10 @@ Credentials and tokens live in the macOS Keychain under the same service names t
 
 Access tokens (~20 min) refresh automatically from the stored refresh token. When the refresh token itself expires, re-run `node dist/cli.js auth`.
 
+## Security posture
+
+Read-only by design: every tool is a GET against hardcoded Saxo hosts; there is no order-placement surface. The OAuth flow uses PKCE, a 127.0.0.1-bound callback with state validation and timeout, and refreshes are serialized in-process and across processes (mkdir lock) because Saxo rotates refresh tokens. Accepted risk: Keychain items written via the `security` CLI are silently readable by any same-user process (standard CLI-managed-Keychain behavior); register the Saxo app with only read service groups so a stolen token means data disclosure, not trading.
+
 ## Env overrides
 
 - `SAXO_ENV` — `live` or `sim` (defaults to Keychain value, then live)

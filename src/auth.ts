@@ -1,12 +1,15 @@
-// Saxo OAuth (Authorization Code flow) + token lifecycle.
+// Saxo OAuth (Authorization Code flow with PKCE) + token lifecycle.
 //
 // Access tokens are short-lived (~20 min); we refresh ~60s before expiry
 // using the stored refresh token. The one-time `saxo-mcp auth` command runs
 // a local callback server to capture the authorization code.
 
 import { createServer } from 'node:http'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { execFile } from 'node:child_process'
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { KC, readKeychain, writeKeychain } from './keychain.js'
 
 export type SaxoEnv = 'live' | 'sim'
@@ -41,25 +44,88 @@ function basicAuth(appKey: string, appSecret: string): string {
   return `Basic ${Buffer.from(`${appKey}:${appSecret}`).toString('base64')}`
 }
 
+// Refresh token first: if we crash mid-write, "old access token + new refresh
+// token" recovers on the next refresh, whereas the reverse ordering would
+// strand a rotated-away refresh token.
 function storeTokens(json: TokenResponse): void {
   const expiresAt = Date.now() + json.expires_in * 1000
-  writeKeychain(KC.accessToken, json.access_token, 'Saxo access token')
   writeKeychain(KC.refreshToken, json.refresh_token, 'Saxo refresh token')
+  writeKeychain(KC.accessToken, json.access_token, 'Saxo access token')
   writeKeychain(KC.expiresAt, String(expiresAt), 'Saxo token expiry (ms)')
 }
 
-// Serialize refreshes: concurrent tool calls that all see an expired token
-// share one in-flight refresh instead of racing (refresh tokens rotate).
-let inflightRefresh: Promise<string | null> | null = null
-
-export async function getValidAccessToken(env: SaxoEnv): Promise<string> {
+function readStoredAccessToken(): string | null {
   const token = readKeychain(KC.accessToken)
   const expiresAtStr = readKeychain(KC.expiresAt)
-  if (token && expiresAtStr && Date.now() < Number(expiresAtStr) - 60_000) {
-    return token
+  if (token && expiresAtStr && Date.now() < Number(expiresAtStr) - 60_000) return token
+  return null
+}
+
+// ── refresh serialization ────────────────────────────────────────────────
+//
+// In-process: concurrent tool calls share one in-flight refresh promise.
+// Cross-process (other saxo-mcp instances, finance-dashboard): a mkdir-based
+// advisory lock, since Saxo rotates refresh tokens on use and a losing racer
+// would present an already-rotated token.
+
+let inflightRefresh: Promise<string | null> | null = null
+
+const LOCK_DIR = join(tmpdir(), 'saxo-token-refresh.lock')
+const LOCK_STALE_MS = 30_000
+// Unique per process+acquisition so a process whose stale lock was stolen
+// can't release the thief's lock from its own `finally`.
+let lockOwnerToken: string | null = null
+
+function ownerFile(): string {
+  return join(LOCK_DIR, 'owner')
+}
+
+function acquireRefreshLock(): boolean {
+  const token = randomBytes(16).toString('hex')
+  try {
+    mkdirSync(LOCK_DIR)
+    writeFileSync(ownerFile(), token)
+    lockOwnerToken = token
+    return true
+  } catch {
+    try {
+      if (Date.now() - statSync(LOCK_DIR).mtimeMs > LOCK_STALE_MS) {
+        rmSync(LOCK_DIR, { recursive: true, force: true })
+        mkdirSync(LOCK_DIR)
+        writeFileSync(ownerFile(), token)
+        lockOwnerToken = token
+        return true
+      }
+    } catch {
+      // raced on stale-lock cleanup; treat as not acquired
+    }
+    return false
   }
+}
+
+function releaseRefreshLock(): void {
+  if (!lockOwnerToken) return
+  try {
+    if (readFileSync(ownerFile(), 'utf8') === lockOwnerToken) {
+      rmSync(LOCK_DIR, { recursive: true, force: true })
+    }
+  } catch {
+    // lock already gone or stolen after going stale; nothing to release
+  } finally {
+    lockOwnerToken = null
+  }
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms))
+}
+
+export async function getValidAccessToken(env: SaxoEnv): Promise<string> {
+  const token = readStoredAccessToken()
+  if (token) return token
+
   if (!inflightRefresh) {
-    inflightRefresh = refreshAccessToken(env).finally(() => {
+    inflightRefresh = refreshWithLock(env).finally(() => {
       inflightRefresh = null
     })
   }
@@ -71,6 +137,23 @@ export async function getValidAccessToken(env: SaxoEnv): Promise<string> {
     )
   }
   return refreshed
+}
+
+async function refreshWithLock(env: SaxoEnv): Promise<string | null> {
+  for (let attempt = 0; attempt < 20; attempt++) {
+    if (acquireRefreshLock()) {
+      try {
+        // Another process may have refreshed while we waited for the lock.
+        return readStoredAccessToken() ?? (await refreshAccessToken(env))
+      } finally {
+        releaseRefreshLock()
+      }
+    }
+    await sleep(500)
+    const fresh = readStoredAccessToken()
+    if (fresh) return fresh
+  }
+  return null
 }
 
 async function refreshAccessToken(env: SaxoEnv): Promise<string | null> {
@@ -90,11 +173,11 @@ async function refreshAccessToken(env: SaxoEnv): Promise<string | null> {
       refresh_token: refreshToken,
       // Saxo's documented refresh example includes redirect_uri; harmless
       // when not enforced, required if it is.
-      redirect_uri: REDIRECT_URI,
+      redirect_uri: getRedirectUri(),
     }),
   })
   if (!res.ok) {
-    console.error(`saxo-mcp: token refresh failed: HTTP ${res.status} ${await res.text()}`)
+    console.error(`saxo-mcp: token refresh failed: HTTP ${res.status} ${oauthErrorCode(await res.text())}`)
     return null
   }
   const json = (await res.json()) as TokenResponse
@@ -102,15 +185,29 @@ async function refreshAccessToken(env: SaxoEnv): Promise<string | null> {
   return json.access_token
 }
 
+// Extract just the OAuth error code from a token-endpoint response body, so
+// raw bodies never reach logs or error messages.
+function oauthErrorCode(body: string): string {
+  try {
+    const parsed = JSON.parse(body) as { error?: string }
+    return typeof parsed.error === 'string' ? `(${parsed.error.slice(0, 60)})` : ''
+  } catch {
+    return ''
+  }
+}
+
 // ── one-time interactive auth ────────────────────────────────────────────
 
 const CALLBACK_PORT = Number(process.env.SAXO_CALLBACK_PORT ?? 3247)
-const REDIRECT_URI = validateRedirectUri(
-  process.env.SAXO_REDIRECT_URI ?? `http://localhost:${CALLBACK_PORT}/callback`,
-)
 const AUTH_TIMEOUT_MS = 5 * 60_000
 
-function validateRedirectUri(uri: string): string {
+let redirectUri: string | null = null
+
+// Validated lazily so a malformed SAXO_REDIRECT_URI fails the call that needs
+// it instead of crashing the MCP server at module load.
+function getRedirectUri(): string {
+  if (redirectUri) return redirectUri
+  const uri = process.env.SAXO_REDIRECT_URI ?? `http://localhost:${CALLBACK_PORT}/callback`
   const u = new URL(uri)
   if (u.hostname !== 'localhost' && u.hostname !== '127.0.0.1') {
     throw new Error(`SAXO_REDIRECT_URI must point at localhost, got ${u.hostname}`)
@@ -120,6 +217,7 @@ function validateRedirectUri(uri: string): string {
       `SAXO_REDIRECT_URI port (${u.port || '80'}) must match SAXO_CALLBACK_PORT (${CALLBACK_PORT})`,
     )
   }
+  redirectUri = uri
   return uri
 }
 
@@ -134,22 +232,26 @@ export async function runAuthFlow(): Promise<void> {
         `  security add-generic-password -U -s ${KC.appSecret} -a rebelcode -w\n` +
         `  security add-generic-password -U -s ${KC.env} -a rebelcode -w   # "live" or "sim"\n` +
         'App registration: https://www.developer.saxo/openapi/portal — grant type "Code", ' +
-        `redirect URI ${REDIRECT_URI}`,
+        `redirect URI ${getRedirectUri()}`,
     )
     process.exit(1)
   }
 
   const state = randomBytes(16).toString('hex')
+  const codeVerifier = randomBytes(32).toString('base64url')
+  const codeChallenge = createHash('sha256').update(codeVerifier).digest('base64url')
   const authorizeUrl =
     `${ENDPOINTS[env].authorize}?` +
     new URLSearchParams({
       response_type: 'code',
       client_id: appKey,
-      redirect_uri: REDIRECT_URI,
+      redirect_uri: getRedirectUri(),
       state,
+      code_challenge: codeChallenge,
+      code_challenge_method: 'S256',
     }).toString()
 
-  const callbackPath = new URL(REDIRECT_URI).pathname
+  const callbackPath = new URL(getRedirectUri()).pathname
   const code = await new Promise<string>((resolvePromise, rejectPromise) => {
     const timer = setTimeout(() => {
       server.close()
@@ -164,15 +266,16 @@ export async function runAuthFlow(): Promise<void> {
       const gotState = url.searchParams.get('state')
       const gotCode = url.searchParams.get('code')
       const gotError = url.searchParams.get('error')
+      const headers = { 'Content-Type': 'text/plain', 'X-Content-Type-Options': 'nosniff' }
       if (gotError || !gotCode || gotState !== state) {
-        res.writeHead(400, { 'Content-Type': 'text/plain' })
-        res.end(`Auth failed: ${gotError ?? 'missing code or state mismatch'}`)
+        res.writeHead(400, headers)
+        res.end('Auth failed. Check the terminal for details.')
         clearTimeout(timer)
         server.close()
         rejectPromise(new Error(gotError ?? 'missing code or state mismatch'))
         return
       }
-      res.writeHead(200, { 'Content-Type': 'text/plain' })
+      res.writeHead(200, headers)
       res.end('Saxo authorization complete. You can close this tab.')
       clearTimeout(timer)
       server.close()
@@ -183,9 +286,9 @@ export async function runAuthFlow(): Promise<void> {
       rejectPromise(e)
     })
     server.listen(CALLBACK_PORT, '127.0.0.1', () => {
-      console.error(`Waiting for Saxo callback on ${REDIRECT_URI} ...`)
+      console.error(`Waiting for Saxo callback on ${getRedirectUri()} ...`)
       console.error(`Opening browser: ${authorizeUrl}`)
-      execFile('open', [authorizeUrl], () => {
+      execFile('/usr/bin/open', [authorizeUrl], () => {
         // if `open` fails the URL is already printed; user can paste it
       })
     })
@@ -200,11 +303,12 @@ export async function runAuthFlow(): Promise<void> {
     body: new URLSearchParams({
       grant_type: 'authorization_code',
       code,
-      redirect_uri: REDIRECT_URI,
+      redirect_uri: getRedirectUri(),
+      code_verifier: codeVerifier,
     }),
   })
   if (!res.ok) {
-    throw new Error(`Token exchange failed: HTTP ${res.status} ${await res.text()}`)
+    throw new Error(`Token exchange failed: HTTP ${res.status} ${oauthErrorCode(await res.text())}`)
   }
   storeTokens((await res.json()) as TokenResponse)
   console.error(`✓ Tokens stored in Keychain (${env}). The MCP server is ready to use.`)
