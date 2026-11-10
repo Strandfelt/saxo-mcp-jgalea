@@ -10,7 +10,7 @@ import { execFile } from 'node:child_process'
 import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { ACCOUNT, KC, readKeychain, writeKeychain } from './keychain.js'
+import { KC, STORE_NAME, readKeychain, readKeychainMany, writeKeychainMany } from './keychain.js'
 
 export type SaxoEnv = 'live' | 'sim'
 
@@ -49,14 +49,15 @@ function basicAuth(appKey: string, appSecret: string): string {
 // strand a rotated-away refresh token.
 function storeTokens(json: TokenResponse): void {
   const expiresAt = Date.now() + json.expires_in * 1000
-  writeKeychain(KC.refreshToken, json.refresh_token, 'Saxo refresh token')
-  writeKeychain(KC.accessToken, json.access_token, 'Saxo access token')
-  writeKeychain(KC.expiresAt, String(expiresAt), 'Saxo token expiry (ms)')
+  writeKeychainMany([
+    { service: KC.refreshToken, value: json.refresh_token, label: 'Saxo refresh token' },
+    { service: KC.accessToken, value: json.access_token, label: 'Saxo access token' },
+    { service: KC.expiresAt, value: String(expiresAt), label: 'Saxo token expiry (ms)' },
+  ])
 }
 
 function readStoredAccessToken(): string | null {
-  const token = readKeychain(KC.accessToken)
-  const expiresAtStr = readKeychain(KC.expiresAt)
+  const [token, expiresAtStr] = readKeychainMany([KC.accessToken, KC.expiresAt])
   if (token && expiresAtStr && Date.now() < Number(expiresAtStr) - 60_000) return token
   return null
 }
@@ -133,7 +134,7 @@ export async function getValidAccessToken(env: SaxoEnv): Promise<string> {
   if (!refreshed) {
     throw new Error(
       'No valid Saxo token. Run `saxo-mcp auth` once to complete the OAuth flow ' +
-        '(requires app key/secret in Keychain; see README).',
+        `(requires app key/secret in ${STORE_NAME}; see README).`,
     )
   }
   return refreshed
@@ -157,9 +158,7 @@ async function refreshWithLock(env: SaxoEnv): Promise<string | null> {
 }
 
 async function refreshAccessToken(env: SaxoEnv): Promise<string | null> {
-  const appKey = readKeychain(KC.appKey)
-  const appSecret = readKeychain(KC.appSecret)
-  const refreshToken = readKeychain(KC.refreshToken)
+  const [appKey, appSecret, refreshToken] = readKeychainMany([KC.appKey, KC.appSecret, KC.refreshToken])
   if (!appKey || !appSecret || !refreshToken) return null
 
   const res = await fetch(ENDPOINTS[env].token, {
@@ -226,14 +225,13 @@ function getRedirectUri(): string {
 
 export async function runAuthFlow(): Promise<void> {
   const env = currentEnv()
-  const appKey = readKeychain(KC.appKey)
-  const appSecret = readKeychain(KC.appSecret)
+  const [appKey, appSecret] = readKeychainMany([KC.appKey, KC.appSecret])
   if (!appKey || !appSecret) {
     console.error(
-      'Missing app credentials. Store them first:\n' +
-        `  security add-generic-password -U -s ${KC.appKey} -a ${ACCOUNT} -w\n` +
-        `  security add-generic-password -U -s ${KC.appSecret} -a ${ACCOUNT} -w\n` +
-        `  security add-generic-password -U -s ${KC.env} -a ${ACCOUNT} -w   # "live" or "sim"\n` +
+      'Missing app credentials. Store them first (each prompts with hidden input):\n' +
+        '  saxo-mcp set app-key\n' +
+        '  saxo-mcp set app-secret\n' +
+        '  saxo-mcp set env          # "live" or "sim"\n' +
         'App registration: https://www.developer.saxo/openapi/appmanagement — grant type "Code", ' +
         `redirect URI ${getRedirectUri()}`,
     )
@@ -291,9 +289,7 @@ export async function runAuthFlow(): Promise<void> {
     server.listen(CALLBACK_PORT, '127.0.0.1', () => {
       console.error(`Waiting for Saxo callback on ${getRedirectUri()} ...`)
       console.error(`Opening browser: ${authorizeUrl}`)
-      execFile('/usr/bin/open', [authorizeUrl], () => {
-        // if `open` fails the URL is already printed; user can paste it
-      })
+      openBrowser(authorizeUrl)
     })
   })
 
@@ -315,5 +311,19 @@ export async function runAuthFlow(): Promise<void> {
     throw new Error(`Token exchange failed: HTTP ${res.status} ${oauthErrorCode(await res.text())}`)
   }
   storeTokens((await res.json()) as TokenResponse)
-  console.error(`✓ Tokens stored in Keychain (${env}). The MCP server is ready to use.`)
+  console.error(`✓ Tokens stored in ${STORE_NAME} (${env}). The MCP server is ready to use.`)
+}
+
+// If launching fails the URL is already printed; the user can paste it.
+function openBrowser(url: string): void {
+  const ignore = () => {}
+  if (process.platform === 'win32') {
+    // rundll32 hands the URL straight to the default browser without going
+    // through cmd.exe, so '&' in the query string needs no escaping.
+    execFile('rundll32.exe', ['url.dll,FileProtocolHandler', url], { windowsHide: true }, ignore)
+  } else if (process.platform === 'darwin') {
+    execFile('/usr/bin/open', [url], ignore)
+  } else {
+    execFile('xdg-open', [url], ignore)
+  }
 }
