@@ -3,10 +3,16 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { currentEnv } from './auth.js'
+import { positionsNote, priceNote } from './notes.js'
 import { saxoGet } from './saxo.js'
 
-const asResult = (data: unknown) => ({
-  content: [{ type: 'text' as const, text: JSON.stringify(data, null, 1) }],
+// An optional note goes first as its own text block so the assistant reads
+// it before the raw JSON.
+const asResult = (data: unknown, note?: string | null) => ({
+  content: [
+    ...(note ? [{ type: 'text' as const, text: note }] : []),
+    { type: 'text' as const, text: JSON.stringify(data, null, 1) },
+  ],
 })
 
 export function buildServer(): McpServer {
@@ -74,7 +80,9 @@ export function buildServer(): McpServer {
     'positions',
     {
       description:
-        'Net positions (symbol, quantity, market value, P&L). With no arguments returns all positions for the user.',
+        'Net positions (symbol, quantity, market value, P&L). With no arguments returns all positions for the user. ' +
+        'CurrentPrice 0 with CurrentPriceType "None" means the account has no market-data access for that ' +
+        'instrument (price unknown, not zero); P&L is then approximated.',
       inputSchema: {
         accountKey: z.string().optional().describe('AccountKey to scope to one account'),
         clientKey: z.string().optional().describe('ClientKey filter (optional, independent of accountKey)'),
@@ -86,9 +94,11 @@ export function buildServer(): McpServer {
         const params: Record<string, string> = { FieldGroups: fieldGroups }
         if (accountKey) params.AccountKey = accountKey
         if (clientKey) params.ClientKey = clientKey
-        return asResult(await saxoGet('/port/v1/netpositions', params))
+        const data = await saxoGet('/port/v1/netpositions', params)
+        return asResult(data, positionsNote(data))
       }
-      return asResult(await saxoGet('/port/v1/netpositions/me', { FieldGroups: fieldGroups }))
+      const data = await saxoGet('/port/v1/netpositions/me', { FieldGroups: fieldGroups })
+      return asResult(data, positionsNote(data))
     },
   )
 
@@ -143,7 +153,8 @@ export function buildServer(): McpServer {
     {
       description:
         'Snapshot info price (quote) for one or more instruments of the same asset type. ' +
-        'Delayed or real-time depending on the account\'s market-data subscriptions.',
+        'Delayed or real-time depending on the account\'s market-data subscriptions. ' +
+        'PriceType "NoAccess" means the account has no market-data access for that instrument.',
       inputSchema: {
         uics: z
           .string()
@@ -155,13 +166,13 @@ export function buildServer(): McpServer {
           .describe('AssetType, e.g. "Stock", "Etf", "FxSpot"'),
       },
     },
-    async ({ uics, assetType }) =>
-      asResult(
-        await saxoGet('/trade/v1/infoprices/list', {
-          Uics: uics,
-          AssetType: assetType,
-        }),
-      ),
+    async ({ uics, assetType }) => {
+      const data = await saxoGet('/trade/v1/infoprices/list', {
+        Uics: uics,
+        AssetType: assetType,
+      })
+      return asResult(data, priceNote(data))
+    },
   )
 
   return server

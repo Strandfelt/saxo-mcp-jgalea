@@ -133,7 +133,8 @@ export async function getValidAccessToken(env: SaxoEnv): Promise<string> {
   const refreshed = await inflightRefresh
   if (!refreshed) {
     throw new Error(
-      'No valid Saxo token. Run `saxo-mcp auth` once to complete the OAuth flow ' +
+      'No valid Saxo token. From the saxo-mcp repo folder, run `node dist/cli.js auth` ' +
+        '(or `saxo-mcp auth` if installed globally) to complete the OAuth flow ' +
         `(requires app key/secret in ${STORE_NAME}; see README).`,
     )
   }
@@ -228,10 +229,10 @@ export async function runAuthFlow(): Promise<void> {
   const [appKey, appSecret] = readKeychainMany([KC.appKey, KC.appSecret])
   if (!appKey || !appSecret) {
     console.error(
-      'Missing app credentials. Store them first (each prompts with hidden input):\n' +
-        '  saxo-mcp set app-key\n' +
-        '  saxo-mcp set app-secret\n' +
-        '  saxo-mcp set env          # "live" or "sim"\n' +
+      'Missing app credentials. Store them first from the repo folder (each prompts with hidden input):\n' +
+        '  node dist/cli.js set app-key\n' +
+        '  node dist/cli.js set app-secret\n' +
+        '  node dist/cli.js set env          # "live" or "sim"\n' +
         'App registration: https://www.developer.saxo/openapi/appmanagement — grant type "Code", ' +
         `redirect URI ${getRedirectUri()}`,
     )
