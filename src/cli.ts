@@ -41,7 +41,7 @@ if (cmd === 'auth') {
 
 async function runSet(name: string | undefined): Promise<void> {
   const item = name ? SETTABLE[name] : undefined
-  if (!item) throw new Error(`usage: saxo-mcp set <${Object.keys(SETTABLE).join('|')}>`)
+  if (!item) throw new Error(`usage: node dist/cli.js set <${Object.keys(SETTABLE).join('|')}>`)
   const value = (await promptHidden(`${item.label}: `)).trim()
   if (!value) throw new Error('empty value, nothing stored')
   if (name === 'env' && value !== 'live' && value !== 'sim') throw new Error('env must be "live" or "sim"')
