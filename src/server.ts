@@ -3,7 +3,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { currentEnv } from './auth.js'
-import { positionsNote, priceNote } from './notes.js'
+import { positionsNote, priceNote, transactionsNote } from './notes.js'
 import { saxoGet } from './saxo.js'
 
 // An optional note goes first as its own text block so the assistant reads
@@ -110,6 +110,36 @@ export function buildServer(): McpServer {
     },
     async () =>
       asResult(await saxoGet('/port/v1/orders/me', { FieldGroups: 'DisplayAndFormat' })),
+  )
+
+  server.registerTool(
+    'transactions',
+    {
+      description:
+        'Historical transactions, newest first: trades, corporate actions (dividends), deposits/withdrawals and fees, ' +
+        'with booked amounts and costs. Covers all accounts unless accountKey is given. ' +
+        'Responses are large (about 2 KB per transaction), so use a short date range or filter by account or type.',
+      inputSchema: {
+        fromDate: z.iso.date().describe('Start date, YYYY-MM-DD'),
+        toDate: z.iso.date().describe('End date, YYYY-MM-DD'),
+        accountKey: z.string().optional().describe('AccountKey to scope to one account'),
+        clientKey: z.string().optional().describe('ClientKey, defaults to the authenticated client'),
+        transactionType: z
+          .string()
+          .regex(/^[A-Za-z]+$/, 'TransactionType must be alphabetic')
+          .optional()
+          .describe('One of "Trade", "CorporateAction", "CashTransfer", "CashAmount". Omit for all.'),
+      },
+    },
+    async ({ fromDate, toDate, accountKey, clientKey, transactionType }) => {
+      // Unlike the portfolio endpoints, this one has no /me variant and requires ClientKey.
+      const key = clientKey ?? ((await saxoGet('/port/v1/clients/me')) as { ClientKey: string }).ClientKey
+      const params: Record<string, string> = { ClientKey: key, FromDate: fromDate, ToDate: toDate }
+      if (accountKey) params.AccountKeys = accountKey
+      if (transactionType) params.TransactionType = transactionType
+      const data = await saxoGet('/hist/v1/transactions', params)
+      return asResult(data, transactionsNote(data))
+    },
   )
 
   server.registerTool(

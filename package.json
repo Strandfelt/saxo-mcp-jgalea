@@ -1,7 +1,7 @@
 {
   "name": "saxo-mcp",
   "version": "0.1.0",
-  "description": "Read-only MCP server for the Saxo Bank OpenAPI (accounts, balances, positions, orders, instruments, prices).",
+  "description": "Read-only MCP server for the Saxo Bank OpenAPI (accounts, balances, positions, orders, transactions, instruments, prices).",
   "type": "module",
   "bin": {
     "saxo-mcp": "dist/cli.js"

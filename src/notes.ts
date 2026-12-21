@@ -56,3 +56,11 @@ export function priceNote(data: unknown): string | null {
     'To get prices, enable market-data subscriptions for these exchanges on the Saxo account.'
   )
 }
+
+export function transactionsNote(data: unknown): string | null {
+  if (!(data as { __next?: string } | null)?.__next) return null
+  return (
+    `Note: incomplete result. Saxo returned only the first ${rows(data).length} transactions for this period; ` +
+    'do not total these. Use a shorter date range to get the rest.'
+  )
+}
