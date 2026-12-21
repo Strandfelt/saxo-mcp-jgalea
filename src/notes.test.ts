@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { positionsNote, priceNote } from './notes.js'
+import { positionsNote, priceNote, transactionsNote } from './notes.js'
 
 const pos = (symbol: string, type: string, reliability: string) => ({
   DisplayAndFormat: { Symbol: symbol },
@@ -46,5 +46,16 @@ describe('priceNote', () => {
 
   it('is null when quotes are available', () => {
     expect(priceNote({ Data: [{ Uic: 21, Quote: { PriceTypeBid: 'Tradable' } }] })).toBeNull()
+  })
+})
+
+describe('transactionsNote', () => {
+  it('flags a result with more pages', () => {
+    expect(transactionsNote({ Data: [{}, {}], __next: 'https://example.test' })).toContain('first 2 transactions')
+  })
+
+  it('is null when the result is complete', () => {
+    expect(transactionsNote({ __count: 1, Data: [{}] })).toBeNull()
+    expect(transactionsNote({})).toBeNull()
   })
 })

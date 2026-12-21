@@ -5,7 +5,7 @@
 [![License](https://img.shields.io/badge/LICENSE-MIT-5C9E31?style=for-the-badge)](LICENSE)
 [![Built by](https://img.shields.io/badge/BUILT%20BY-JEAN%20GALEA-8A2BE2?style=for-the-badge)](https://jeangalea.com)
 
-**Read-only MCP server for the Saxo Bank OpenAPI: portfolio, balances, positions, orders, instruments, and prices for your AI assistant. No trading surface.**
+**Read-only MCP server for the Saxo Bank OpenAPI: portfolio, balances, positions, orders, transactions, instruments, and prices for your AI assistant. No trading surface.**
 
 </div>
 
@@ -25,6 +25,7 @@ Every tool is a GET against Saxo's official OpenAPI. There is deliberately no or
 | `balances` | Cash, total value, margin, unrealized P&L | `/port/v1/balances[/me]` |
 | `positions` | Net positions with market value and P&L | `/port/v1/netpositions[/me]` |
 | `orders` | Open orders | `/port/v1/orders/me` |
+| `transactions` | Trades, dividends, deposits/withdrawals and fees for a date range | `/hist/v1/transactions` |
 | `instrument_search` | Find instruments by keyword → Uic + AssetType | `/ref/v1/instruments` |
 | `instrument_details` | Tick size, sessions, currency for one instrument | `/ref/v1/instruments/details/{Uic}/{AssetType}` |
 | `price` | Snapshot quotes for one or more instruments | `/trade/v1/infoprices/list` |
