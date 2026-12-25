@@ -110,14 +110,16 @@ export function buildServer(): McpServer {
     'position_lots',
     {
       description:
-        'Open positions split into individual purchases: open date (ExecutionTimeOpen), open price (OpenPrice), ' +
-        'amount and P&L per purchase. Use the positions tool instead for one averaged row per instrument. ' +
-        'Sold positions are not included; use transactions for those.',
+        'Individual position records behind each net position: open date (ExecutionTimeOpen), open price (OpenPrice), ' +
+        'amount and P&L. What a record means depends on PositionNettingProfile in client_info: ' +
+        'with FIFO profiles, normally one record per remaining purchase; with AverageRealTime, all purchases are ' +
+        'merged into one average-price record. With FifoEndOfDay, sold positions and their offsetting sales can ' +
+        'stay listed until the end of the day. Use transactions for the actual trades.',
       inputSchema: {
         netPositionId: z
           .string()
           .optional()
-          .describe('NetPositionId from the positions tool, to get the purchases of one instrument'),
+          .describe('NetPositionId from the positions tool, to get the records of one instrument'),
         accountKey: z.string().optional().describe('AccountKey to scope to one account'),
         clientKey: z.string().optional().describe('ClientKey, defaults to the authenticated client'),
       },
@@ -158,7 +160,7 @@ export function buildServer(): McpServer {
       }
       const params: Record<string, string> = {
         ClientKey: await resolveClientKey(clientKey),
-        FieldGroups: 'Balance_AccountValue,Balance_AccountBalance,Balance_CashTransfer,TimeWeighted_Accumulated',
+        FieldGroups: 'Balance_AccountValue,Balance_Cash,Balance_CashTransfer,TimeWeighted_Accumulated',
       }
       if (fromDate && toDate) {
         params.FromDate = fromDate

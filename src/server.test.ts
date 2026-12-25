@@ -35,7 +35,11 @@ it('price_history anchors on a date', async () => {
 it('performance uses dates or a standard period, never both', async () => {
   await call('performance', {})
   expect(get.mock.lastCall![0]).toBe('/hist/v4/performance/timeseries')
-  expect(get.mock.lastCall![1]).toMatchObject({ ClientKey: 'CK', StandardPeriod: 'Year' })
+  expect(get.mock.lastCall![1]).toMatchObject({
+    ClientKey: 'CK',
+    StandardPeriod: 'Year',
+    FieldGroups: 'Balance_AccountValue,Balance_Cash,Balance_CashTransfer,TimeWeighted_Accumulated',
+  })
 
   await call('performance', { fromDate: '2026-01-01', toDate: '2026-06-30' })
   expect(get.mock.lastCall![1]).toMatchObject({ FromDate: '2026-01-01', ToDate: '2026-06-30' })

@@ -77,7 +77,7 @@ export function transactionsNote(data: unknown): string | null {
 
 export function positionLotsNote(data: unknown): string | null {
   const incomplete = (data as { __next?: string } | null)?.__next
-    ? `Note: incomplete result. Saxo returned only the first ${rows(data).length} purchases; ` +
+    ? `Note: incomplete result. Saxo returned only the first ${rows(data).length} position records; ` +
       'do not total these. Filter by netPositionId or accountKey to get the rest.'
     : null
   return [incomplete, positionsNote(data)].filter(Boolean).join('\n') || null

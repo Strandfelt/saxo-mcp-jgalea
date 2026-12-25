@@ -61,10 +61,10 @@ describe('transactionsNote', () => {
 })
 
 describe('positionLotsNote', () => {
-  it('flags both a partial result and unpriced purchases', () => {
+  it('flags both a partial result and unpriced records', () => {
     const lot = { PositionBase: { Uic: 211 }, PositionView: { CurrentPriceType: 'None' } }
     const note = positionLotsNote({ Data: [lot], __next: 'https://example.test' })
-    expect(note).toContain('first 1 purchases')
+    expect(note).toContain('first 1 position records')
     expect(note).toContain('1 of 1 positions (211)')
   })
 

@@ -24,7 +24,7 @@ Every tool is a GET against Saxo's official OpenAPI. There is deliberately no or
 | `client_info` | Client details (ClientKey, default account) | `/port/v1/clients/me` |
 | `balances` | Cash, total value, margin, unrealized P&L | `/port/v1/balances[/me]` |
 | `positions` | Net positions with market value and P&L | `/port/v1/netpositions[/me]` |
-| `position_lots` | Each open purchase with date, price and P&L | `/port/v1/positions` |
+| `position_lots` | Individual position records with open date, price and P&L (one per purchase under FIFO netting) | `/port/v1/positions` |
 | `performance` | Account value, cash balance, transfers and return over time | `/hist/v4/performance/timeseries` |
 | `orders` | Open orders | `/port/v1/orders/me` |
 | `transactions` | Trades, dividends, deposits/withdrawals and fees for a date range | `/hist/v1/transactions` |
