@@ -1,10 +1,18 @@
 // Plain-language notes added ahead of raw Saxo JSON when the data can be
 // misread. The JSON itself is never altered.
 
-interface NetPosition {
-  NetPositionView?: { CurrentPriceType?: string; CalculationReliability?: string }
+interface PositionView {
+  CurrentPriceType?: string
+  CalculationReliability?: string
+}
+
+// A row from either /netpositions (NetPosition*) or /positions (Position*).
+interface Position {
+  NetPositionView?: PositionView
+  PositionView?: PositionView
   DisplayAndFormat?: { Symbol?: string }
   NetPositionBase?: { Uic?: number }
+  PositionBase?: { Uic?: number }
 }
 
 interface InfoPrice {
@@ -26,14 +34,16 @@ function symbolList(symbols: string[]): string {
 }
 
 export function positionsNote(data: unknown): string | null {
-  const all = rows<NetPosition>(data)
+  const all = rows<Position>(data)
   const unpriced = all.filter((p) => {
-    const v = p.NetPositionView
+    const v = p.NetPositionView ?? p.PositionView
     if (!v) return false
     return v.CurrentPriceType === 'None' || (v.CalculationReliability ?? 'Ok') !== 'Ok'
   })
   if (unpriced.length === 0) return null
-  const symbols = unpriced.map((p) => p.DisplayAndFormat?.Symbol ?? String(p.NetPositionBase?.Uic ?? '?'))
+  const symbols = unpriced.map(
+    (p) => p.DisplayAndFormat?.Symbol ?? String((p.NetPositionBase ?? p.PositionBase)?.Uic ?? '?'),
+  )
   return (
     `Note: no market-data access for ${unpriced.length} of ${all.length} positions (${symbolList(symbols)}). ` +
     'For these, CurrentPrice and Exposure are 0 because they are unknown, not because the price is zero, ' +
@@ -63,4 +73,12 @@ export function transactionsNote(data: unknown): string | null {
     `Note: incomplete result. Saxo returned only the first ${rows(data).length} transactions for this period; ` +
     'do not total these. Use a shorter date range to get the rest.'
   )
+}
+
+export function positionLotsNote(data: unknown): string | null {
+  const incomplete = (data as { __next?: string } | null)?.__next
+    ? `Note: incomplete result. Saxo returned only the first ${rows(data).length} position records; ` +
+      'do not total these. Filter by netPositionId or accountKey to get the rest.'
+    : null
+  return [incomplete, positionsNote(data)].filter(Boolean).join('\n') || null
 }

@@ -5,7 +5,7 @@
 [![License](https://img.shields.io/badge/LICENSE-MIT-5C9E31?style=for-the-badge)](LICENSE)
 [![Built by](https://img.shields.io/badge/BUILT%20BY-JEAN%20GALEA-8A2BE2?style=for-the-badge)](https://jeangalea.com)
 
-**Read-only MCP server for the Saxo Bank OpenAPI: portfolio, balances, positions, orders, transactions, instruments, and prices for your AI assistant. No trading surface.**
+**Read-only MCP server for the Saxo Bank OpenAPI: portfolio, balances, positions, orders, transactions, performance, instruments, and prices for your AI assistant. No trading surface.**
 
 </div>
 
@@ -24,11 +24,14 @@ Every tool is a GET against Saxo's official OpenAPI. There is deliberately no or
 | `client_info` | Client details (ClientKey, default account) | `/port/v1/clients/me` |
 | `balances` | Cash, total value, margin, unrealized P&L | `/port/v1/balances[/me]` |
 | `positions` | Net positions with market value and P&L | `/port/v1/netpositions[/me]` |
+| `position_lots` | Individual position records with open date, price and P&L (one per purchase under FIFO netting) | `/port/v1/positions` |
+| `performance` | Account value, cash balance, transfers and return over time | `/hist/v4/performance/timeseries` |
 | `orders` | Open orders | `/port/v1/orders/me` |
 | `transactions` | Trades, dividends, deposits/withdrawals and fees for a date range | `/hist/v1/transactions` |
 | `instrument_search` | Find instruments by keyword → Uic + AssetType | `/ref/v1/instruments` |
 | `instrument_details` | Tick size, sessions, currency for one instrument | `/ref/v1/instruments/details/{Uic}/{AssetType}` |
 | `price` | Snapshot quotes for one or more instruments | `/trade/v1/infoprices/list` |
+| `price_history` | Historical prices for one instrument, daily by default | `/chart/v3/charts` |
 
 Quotes are real-time or delayed depending on your account's market-data subscriptions (FX is typically real-time; stocks default to 15-minute delayed unless you subscribe to the exchange feed).
 

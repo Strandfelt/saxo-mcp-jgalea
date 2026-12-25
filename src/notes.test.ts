@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { positionsNote, priceNote, transactionsNote } from './notes.js'
+import { positionLotsNote, positionsNote, priceNote, transactionsNote } from './notes.js'
 
 const pos = (symbol: string, type: string, reliability: string) => ({
   DisplayAndFormat: { Symbol: symbol },
@@ -57,5 +57,18 @@ describe('transactionsNote', () => {
   it('is null when the result is complete', () => {
     expect(transactionsNote({ __count: 1, Data: [{}] })).toBeNull()
     expect(transactionsNote({})).toBeNull()
+  })
+})
+
+describe('positionLotsNote', () => {
+  it('flags both a partial result and unpriced records', () => {
+    const lot = { PositionBase: { Uic: 211 }, PositionView: { CurrentPriceType: 'None' } }
+    const note = positionLotsNote({ Data: [lot], __next: 'https://example.test' })
+    expect(note).toContain('first 1 position records')
+    expect(note).toContain('1 of 1 positions (211)')
+  })
+
+  it('is null when complete and priced', () => {
+    expect(positionLotsNote({ Data: [{ PositionView: { CurrentPriceType: 'Bid', CalculationReliability: 'Ok' } }] })).toBeNull()
   })
 })

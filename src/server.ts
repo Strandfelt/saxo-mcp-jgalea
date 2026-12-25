@@ -3,7 +3,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { currentEnv } from './auth.js'
-import { positionsNote, priceNote, transactionsNote } from './notes.js'
+import { positionLotsNote, positionsNote, priceNote, transactionsNote } from './notes.js'
 import { saxoGet } from './saxo.js'
 
 // An optional note goes first as its own text block so the assistant reads
@@ -14,6 +14,10 @@ const asResult = (data: unknown, note?: string | null) => ({
     { type: 'text' as const, text: JSON.stringify(data, null, 1) },
   ],
 })
+
+// Some endpoints have no /me variant and require ClientKey.
+const resolveClientKey = async (clientKey?: string) =>
+  clientKey ?? ((await saxoGet('/port/v1/clients/me')) as { ClientKey: string }).ClientKey
 
 export function buildServer(): McpServer {
   const server = new McpServer({ name: 'saxo', version: '0.1.0' })
@@ -103,6 +107,73 @@ export function buildServer(): McpServer {
   )
 
   server.registerTool(
+    'position_lots',
+    {
+      description:
+        'Individual position records behind each net position: open date (ExecutionTimeOpen), open price (OpenPrice), ' +
+        'amount and P&L. What a record means depends on PositionNettingProfile in client_info: ' +
+        'with FIFO profiles, normally one record per remaining purchase; with AverageRealTime, all purchases are ' +
+        'merged into one average-price record. With FifoEndOfDay, sold positions and their offsetting sales can ' +
+        'stay listed until the end of the day. Use transactions for the actual trades.',
+      inputSchema: {
+        netPositionId: z
+          .string()
+          .optional()
+          .describe('NetPositionId from the positions tool, to get the records of one instrument'),
+        accountKey: z.string().optional().describe('AccountKey to scope to one account'),
+        clientKey: z.string().optional().describe('ClientKey, defaults to the authenticated client'),
+      },
+    },
+    async ({ netPositionId, accountKey, clientKey }) => {
+      const params: Record<string, string> = {
+        ClientKey: await resolveClientKey(clientKey),
+        FieldGroups: 'PositionBase,PositionView,DisplayAndFormat',
+      }
+      if (accountKey) params.AccountKey = accountKey
+      if (netPositionId) params.NetPositionId = netPositionId
+      const data = await saxoGet('/port/v1/positions', params)
+      return asResult(data, positionLotsNote(data))
+    },
+  )
+
+  server.registerTool(
+    'performance',
+    {
+      description:
+        'Daily history of account value, cash balance, cash transfers and accumulated time-weighted return, ' +
+        'in the currency of the client or account. Covers all accounts unless accountKey is given. ' +
+        'Give fromDate and toDate, or a standardPeriod; defaults to the past year.',
+      inputSchema: {
+        fromDate: z.iso.date().optional().describe('Start date, YYYY-MM-DD. Requires toDate.'),
+        toDate: z.iso.date().optional().describe('End date, YYYY-MM-DD. Requires fromDate.'),
+        standardPeriod: z
+          .enum(['Month', 'Quarter', 'Year', 'AllTime'])
+          .optional()
+          .describe('Trailing period ending now, not calendar-based. Cannot be combined with dates.'),
+        accountKey: z.string().optional().describe('AccountKey to scope to one account'),
+        clientKey: z.string().optional().describe('ClientKey, defaults to the authenticated client'),
+      },
+    },
+    async ({ fromDate, toDate, standardPeriod, accountKey, clientKey }) => {
+      if (!fromDate !== !toDate || (fromDate && standardPeriod)) {
+        throw new Error('Give both fromDate and toDate, or only standardPeriod.')
+      }
+      const params: Record<string, string> = {
+        ClientKey: await resolveClientKey(clientKey),
+        FieldGroups: 'Balance_AccountValue,Balance_Cash,Balance_CashTransfer,TimeWeighted_Accumulated',
+      }
+      if (fromDate && toDate) {
+        params.FromDate = fromDate
+        params.ToDate = toDate
+      } else {
+        params.StandardPeriod = standardPeriod ?? 'Year'
+      }
+      if (accountKey) params.AccountKey = accountKey
+      return asResult(await saxoGet('/hist/v4/performance/timeseries', params))
+    },
+  )
+
+  server.registerTool(
     'orders',
     {
       description: 'Open orders for the authenticated user.',
@@ -132,9 +203,11 @@ export function buildServer(): McpServer {
       },
     },
     async ({ fromDate, toDate, accountKey, clientKey, transactionType }) => {
-      // Unlike the portfolio endpoints, this one has no /me variant and requires ClientKey.
-      const key = clientKey ?? ((await saxoGet('/port/v1/clients/me')) as { ClientKey: string }).ClientKey
-      const params: Record<string, string> = { ClientKey: key, FromDate: fromDate, ToDate: toDate }
+      const params: Record<string, string> = {
+        ClientKey: await resolveClientKey(clientKey),
+        FromDate: fromDate,
+        ToDate: toDate,
+      }
       if (accountKey) params.AccountKeys = accountKey
       if (transactionType) params.TransactionType = transactionType
       const data = await saxoGet('/hist/v1/transactions', params)
@@ -202,6 +275,51 @@ export function buildServer(): McpServer {
         AssetType: assetType,
       })
       return asResult(data, priceNote(data))
+    },
+  )
+
+  server.registerTool(
+    'price_history',
+    {
+      description:
+        'Historical prices (open, high, low, close per bar) for one instrument, daily by default. ' +
+        'FX and similar instruments return separate bid and ask values. ' +
+        'Prices are adjusted for stock splits; Saxo does not document any dividend adjustment, ' +
+        'so do not present them as total return. ' +
+        'Without a date, returns the latest bars. For long periods, use weekly or monthly bars or several calls.',
+      inputSchema: {
+        uic: z.number().int().describe('Instrument Uic from instrument_search'),
+        assetType: z
+          .string()
+          .regex(/^[A-Za-z]+$/, 'AssetType must be alphabetic')
+          .describe('AssetType from instrument_search, e.g. "Stock", "Etf"'),
+        horizon: z
+          .number()
+          .int()
+          .positive()
+          .default(1440)
+          .describe('Bar length in minutes: 60 = hour, 1440 = day, 10080 = week, 43200 = month'),
+        count: z.number().int().min(1).max(1200).default(250).describe('Number of bars, max 1200'),
+        date: z.iso.date().optional().describe('Anchor date, YYYY-MM-DD (midnight UTC)'),
+        mode: z
+          .enum(['From', 'UpTo'])
+          .default('From')
+          .describe('Whether bars start at ("From") or end at ("UpTo") date. Ignored without date.'),
+      },
+    },
+    async ({ uic, assetType, horizon, count, date, mode }) => {
+      const params: Record<string, string> = {
+        Uic: String(uic),
+        AssetType: assetType,
+        Horizon: String(horizon),
+        Count: String(count),
+        FieldGroups: 'ChartInfo,Data,DisplayAndFormat',
+      }
+      if (date) {
+        params.Mode = mode
+        params.Time = `${date}T00:00:00Z`
+      }
+      return asResult(await saxoGet('/chart/v3/charts', params))
     },
   )
 
